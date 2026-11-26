@@ -1,0 +1,170 @@
+import { NextResponse } from 'next/server';
+
+import { DoubanItem, DoubanResult } from '@/lib/types';
+import { proxyPosterUrl } from '@/lib/utils';
+
+export const runtime = 'edge';
+
+// 按「类型 / 地区 / 年份」筛选电影与剧集。
+//
+// 现有的 /api/douban/categories 走豆瓣 rexxar 的 recent_hot，
+// 那条接口只认 category + type（地区），没有类型和年份维度，
+// 所以用户在分类页点不出「动作片 2024 年」这种组合。
+// 这里改用豆瓣「选电影」页背后的 new_search_subjects，
+// 它支持 genres / countries / year_range / start。
+
+interface NewSearchResponse {
+  data?: Array<{
+    id: string;
+    title: string;
+    rate?: string;
+    cover?: string;
+  }>;
+}
+
+// 每页固定 20 条，这个接口不支持 limit
+
+// 地区：页面上的选项 → 豆瓣 countries 取值
+const REGION_MAP: Record<string, string> = {
+  全部: '',
+  华语: '中国大陆',
+  欧美: '美国',
+  韩国: '韩国',
+  日本: '日本',
+};
+
+// 年份：页面上的选项 → 豆瓣 year_range 取值
+function toYearRange(year: string): string {
+  if (!year || year === '全部') return '';
+  if (/^\d{4}$/.test(year)) return `${year},${year}`;
+  if (year === '2020年代') return '2020,2029';
+  if (year === '2010年代') return '2010,2019';
+  if (year === '2000年代') return '2000,2009';
+  if (year === '90年代') return '1990,1999';
+  if (year === '更早') return '1900,1989';
+  return '';
+}
+
+// 分类 → 排序：热门=综合，最新=上映时间，豆瓣高分=评分
+function toSort(category: string): string {
+  if (category === '最新') return 'T';
+  if (category === '豆瓣高分') return 'S';
+  return 'U';
+}
+
+// 模块级 60 秒缓存，减少对豆瓣的重复请求
+type MemoEntry = { at: number; list: DoubanItem[] };
+const memo = new Map<string, MemoEntry>();
+const MEMO_TTL_MS = 60 * 1000;
+const MEMO_MAX = 200;
+
+function clean(v: string | null): string {
+  if (!v) return '';
+  return v.replace(/[\r\n\t]/g, '').trim().slice(0, 24);
+}
+
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+
+  const kind = clean(searchParams.get('kind')) || 'movie';
+  const category = clean(searchParams.get('category')) || '热门';
+  const region = clean(searchParams.get('region')) || '全部';
+  const genre = clean(searchParams.get('genre')) || '全部';
+  const year = clean(searchParams.get('year')) || '全部';
+  const start = parseInt(searchParams.get('start') || '0', 10);
+
+  if (!['tv', 'movie'].includes(kind)) {
+    return NextResponse.json(
+      { error: 'kind 参数必须是 tv 或 movie' },
+      { status: 400 }
+    );
+  }
+
+  if (!Number.isFinite(start) || start < 0) {
+    return NextResponse.json(
+      { error: 'start 参数必须是不小于 0 的整数' },
+      { status: 400 }
+    );
+  }
+
+  const params = new URLSearchParams();
+  params.set('sort', toSort(category));
+  params.set('range', '0,10');
+  params.set('tags', kind === 'movie' ? '电影' : '电视剧');
+  params.set('start', String(start));
+  if (genre !== '全部') params.set('genres', genre);
+  const countries = REGION_MAP[region] ?? '';
+  if (countries) params.set('countries', countries);
+  const yearRange = toYearRange(year);
+  if (yearRange) params.set('year_range', yearRange);
+
+  const target = `https://movie.douban.com/j/new_search_subjects?${params.toString()}`;
+
+  try {
+    const hit = memo.get(target);
+    let list: DoubanItem[];
+
+    if (hit && Date.now() - hit.at < MEMO_TTL_MS) {
+      list = hit.list;
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+
+      let payload: NewSearchResponse;
+      try {
+        const res = await fetch(target, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+            Referer: 'https://movie.douban.com/',
+            Accept: 'application/json, text/plain, */*',
+          },
+          cache: 'no-store',
+        });
+        clearTimeout(timer);
+        if (!res.ok) {
+          throw new Error(`HTTP error! Status: ${res.status}`);
+        }
+        payload = await res.json();
+      } catch (e) {
+        clearTimeout(timer);
+        throw e;
+      }
+
+      list = (payload.data || [])
+        .filter((item) => item && item.id && item.title)
+        .map((item) => ({
+          id: String(item.id),
+          title: item.title,
+          poster: proxyPosterUrl(item.cover || ''),
+          rate: item.rate && item.rate !== '0' ? String(item.rate) : '',
+          // 这个接口不返回年份，选了具体年份时可以直接用，否则留空
+          year: /^\d{4}$/.test(year) ? year : '',
+        }));
+
+      if (memo.size >= MEMO_MAX) memo.clear();
+      memo.set(target, { at: Date.now(), list });
+    }
+
+    const response: DoubanResult = {
+      code: 200,
+      message: '获取成功',
+      list,
+    };
+
+    return NextResponse.json(response, {
+      headers: {
+        // 结果依赖 query，边缘缓存只按 path 建键会串数据，必须禁止
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'CDN-Cache-Control': 'no-store',
+        'Netlify-CDN-Cache-Control': 'no-store',
+      },
+    });
+  } catch (error) {
+    return NextResponse.json(
+      { error: '获取豆瓣筛选数据失败', details: (error as Error).message },
+      { status: 500 }
+    );
+  }
+}
