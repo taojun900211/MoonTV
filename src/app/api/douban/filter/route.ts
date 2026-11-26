@@ -108,7 +108,7 @@ export async function GET(request: Request) {
       list = hit.list;
     } else {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
+      const timer = setTimeout(() => controller.abort(), 20000);
 
       let payload: NewSearchResponse;
       try {
