@@ -271,15 +271,31 @@ export function proxyPosterUrl(originalUrl: string): string {
   // 已经是代理地址或本站地址则直接返回
   if (originalUrl.startsWith(proxyUrl)) return originalUrl;
   if (originalUrl.startsWith('/')) return originalUrl;
+
+  let u: URL;
   try {
-    const u = new URL(originalUrl);
-    if (u.hostname.includes('netlify.app')) return originalUrl;
+    u = new URL(originalUrl);
+  } catch {
+    return originalUrl;
+  }
+  if (u.hostname.includes('netlify.app')) return originalUrl;
+
+  let origin: string;
+  try {
+    origin = new URL(proxyUrl).origin;
   } catch {
     return originalUrl;
   }
 
-  // pv=2：旧图片代理存在边缘缓存串图问题（多部电影显示同一张封面），
-  // 用版本参数强制换掉已被污染的缓存键
+  // 豆瓣图片：改用按路径区分的代理 /api/poster/<host>/<path>。
+  // Netlify 的边缘缓存只按 path 建键，?url= 形式会让不同封面命中同一条缓存，
+  // 表现为很多电影显示同一张封面。
+  if (/(^|\.)doubanio\.com$/i.test(u.hostname) && /\.(jpg|jpeg|png|webp)$/i.test(u.pathname)) {
+    const p = u.pathname.replace(/^\/+/, '');
+    return `${origin}/api/poster/${u.hostname}/${p}`;
+  }
+
+  // 其他图片仍走 query 代理
   const sep = proxyUrl.includes('?') ? '&' : '?';
   return `${proxyUrl}${encodeURIComponent(originalUrl)}${sep}pv=2`;
 }
