@@ -109,6 +109,40 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
     { label: '其他', value: '其他' },
   ];
 
+  // 剧集的具体类型（豆瓣 genres）
+  const tvGenreOptions: SelectorOption[] = [
+    { label: '全部', value: '全部' },
+    { label: '剧情', value: '剧情' },
+    { label: '喜剧', value: '喜剧' },
+    { label: '爱情', value: '爱情' },
+    { label: '科幻', value: '科幻' },
+    { label: '悬疑', value: '悬疑' },
+    { label: '惊悚', value: '惊悚' },
+    { label: '犯罪', value: '犯罪' },
+    { label: '动画', value: '动画' },
+    { label: '历史', value: '历史' },
+    { label: '战争', value: '战争' },
+    { label: '奇幻', value: '奇幻' },
+    { label: '冒险', value: '冒险' },
+    { label: '传记', value: '传记' },
+    { label: '古装', value: '古装' },
+    { label: '武侠', value: '武侠' },
+    { label: '家庭', value: '家庭' },
+    { label: '纪录片', value: '纪录片' },
+    { label: '其他', value: '其他' },
+  ];
+
+  // 综艺的具体类型（豆瓣 genres）
+  const showGenreOptions: SelectorOption[] = [
+    { label: '全部', value: '全部' },
+    { label: '真人秀', value: '真人秀' },
+    { label: '脱口秀', value: '脱口秀' },
+    { label: '访谈', value: '访谈' },
+    { label: '纪实', value: '纪实' },
+    { label: '选秀', value: '选秀' },
+    { label: '其他', value: '其他' },
+  ];
+
   // 年份（豆瓣 year_range）
   const movieYearOptions: SelectorOption[] = [
     { label: '全部', value: '全部' },
@@ -396,36 +430,92 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
         </div>
       )}
 
-      {/* 电视剧类型 - 只显示一级选择器 */}
+      {/* 电视剧类型 - 分类 + 类型 + 年份 */}
       {type === 'tv' && (
-        <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
-          <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
-            类型
-          </span>
-          <div className='overflow-x-auto'>
-            {renderCapsuleSelector(
-              tvOptions,
-              secondarySelection || tvOptions[0].value,
-              onSecondaryChange,
-              false
-            )}
+        <div className='space-y-3 sm:space-y-4'>
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              分类
+            </span>
+            <div className='overflow-x-auto'>
+              {renderCapsuleSelector(
+                tvOptions,
+                secondarySelection || tvOptions[0].value,
+                onSecondaryChange,
+                false
+              )}
+            </div>
+          </div>
+
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              类型
+            </span>
+            <div className='overflow-x-auto max-w-full'>
+              {renderScrollChips(
+                tvGenreOptions,
+                genreSelection || '全部',
+                onGenreChange || (() => undefined)
+              )}
+            </div>
+          </div>
+
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              年份
+            </span>
+            <div className='overflow-x-auto max-w-full'>
+              {renderScrollChips(
+                movieYearOptions,
+                yearSelection || '全部',
+                onYearChange || (() => undefined)
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* 综艺类型 - 只显示一级选择器 */}
+      {/* 综艺类型 - 分类 + 类型 + 年份 */}
       {type === 'show' && (
-        <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
-          <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
-            类型
-          </span>
-          <div className='overflow-x-auto'>
-            {renderCapsuleSelector(
-              showOptions,
-              secondarySelection || showOptions[0].value,
-              onSecondaryChange,
-              false
-            )}
+        <div className='space-y-3 sm:space-y-4'>
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              分类
+            </span>
+            <div className='overflow-x-auto'>
+              {renderCapsuleSelector(
+                showOptions,
+                secondarySelection || showOptions[0].value,
+                onSecondaryChange,
+                false
+              )}
+            </div>
+          </div>
+
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              类型
+            </span>
+            <div className='overflow-x-auto max-w-full'>
+              {renderScrollChips(
+                showGenreOptions,
+                genreSelection || '全部',
+                onGenreChange || (() => undefined)
+              )}
+            </div>
+          </div>
+
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              年份
+            </span>
+            <div className='overflow-x-auto max-w-full'>
+              {renderScrollChips(
+                movieYearOptions,
+                yearSelection || '全部',
+                onYearChange || (() => undefined)
+              )}
+            </div>
           </div>
         </div>
       )}
