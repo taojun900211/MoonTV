@@ -163,6 +163,56 @@ export async function getDoubanCategories(
   }
 }
 
+interface DoubanFilterParams {
+  kind: 'tv' | 'movie';
+  category?: string;
+  region?: string;
+  genre?: string;
+  year?: string;
+  pageStart?: number;
+}
+
+/**
+ * 按类型/地区/年份筛选豆瓣条目（服务端 /api/douban/filter）。
+ * 这个接口每页固定返回 20 条。
+ */
+export async function getDoubanFilter(
+  params: DoubanFilterParams
+): Promise<DoubanResult> {
+  const {
+    kind,
+    category = '热门',
+    region = '全部',
+    genre = '全部',
+    year = '全部',
+    pageStart = 0,
+  } = params;
+
+  const qs = new URLSearchParams({
+    kind,
+    category,
+    region,
+    genre,
+    year,
+    start: String(pageStart),
+  });
+
+  const response = await fetch(`/api/douban/filter?${qs.toString()}`);
+
+  if (!response.ok) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('globalError', {
+          detail: { message: '获取豆瓣筛选数据失败' },
+        })
+      );
+    }
+    throw new Error('获取豆瓣筛选数据失败');
+  }
+
+  return response.json();
+}
+
 interface DoubanListParams {
   tag: string;
   type: string;
