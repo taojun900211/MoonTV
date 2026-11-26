@@ -55,8 +55,10 @@ export async function GET(request: Request) {
     headers.set('Content-Type', contentType);
     headers.set('Content-Length', String(buffer.byteLength));
     headers.set('X-Content-Type-Options', 'nosniff');
-    // 只让浏览器缓存，绝不设置 s-maxage / CDN-Cache-Control，避免边缘缓存串图
-    headers.set('Cache-Control', 'public, max-age=86400');
+    // Netlify 边缘缓存只按 path 建键，查询参数不参与区分，
+    // ?url= 形式会把不同图片存成同一条缓存，必须禁止共享缓存
+    headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    headers.set('Netlify-CDN-Cache-Control', 'no-store');
 
     return new Response(buffer, {
       status: 200,
