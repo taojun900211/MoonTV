@@ -2,10 +2,36 @@ import { NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
-// 图片代理：解决豆瓣海报防盗链。
+// 兜底图片代理：旧版 ?url= 形式。主流路径已改走 /api/poster/... 的路径式代理，
+// 这里只在仍有历史地址时被命中。
+//
 // 注意：必须把上游图片完整读成 Buffer 再返回，并关闭 CDN 缓存。
 // 之前直接回传 ReadableStream + s-maxage 半年，导致边缘缓存把不同 URL 的
-// 响应串在一起（多部电影显示成同一张封面），且错误会被缓存半年。
+// 响应串在一起（多部电影显示成同一张封面）。
+//
+// 上游失败时返回透明占位图而不是错误 JSON：
+// 客户端若拿到 5xx/JSON，会把“服务器内部错误”当文字画在封面上。
+
+// 1x1 透明 GIF
+const PLACEHOLDER_GIF =
+  'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+function placeholder() {
+  return new Response(
+    Uint8Array.from(atob(PLACEHOLDER_GIF), (c) => c.charCodeAt(0)),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/gif',
+        'Content-Length': '43',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Netlify-CDN-Cache-Control': 'no-store',
+      },
+    }
+  );
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const imageUrl = searchParams.get('url');
@@ -25,6 +51,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Invalid image URL' }, { status: 400 });
   }
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+
   try {
     const imageResponse = await fetch(target.toString(), {
       headers: {
@@ -34,21 +63,24 @@ export async function GET(request: Request) {
         Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
       },
       cache: 'no-store',
+      signal: controller.signal,
     });
+    clearTimeout(timer);
 
     if (!imageResponse.ok) {
-      return NextResponse.json(
-        { error: imageResponse.statusText || 'Upstream error' },
-        { status: imageResponse.status }
-      );
+      return placeholder();
     }
 
     const contentType = imageResponse.headers.get('content-type') || 'image/jpeg';
+    if (!contentType.startsWith('image/')) {
+      return placeholder();
+    }
+
     // 完整读取，避免流在边缘节点被复用后串内容
     const buffer = await imageResponse.arrayBuffer();
 
     if (!buffer || buffer.byteLength === 0) {
-      return NextResponse.json({ error: 'Empty image body' }, { status: 502 });
+      return placeholder();
     }
 
     const headers = new Headers();
@@ -64,7 +96,8 @@ export async function GET(request: Request) {
       status: 200,
       headers,
     });
-  } catch (error) {
-    return NextResponse.json({ error: 'Error fetching image' }, { status: 502 });
+  } catch {
+    clearTimeout(timer);
+    return placeholder();
   }
 }
