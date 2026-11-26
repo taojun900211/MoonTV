@@ -61,8 +61,22 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
     { label: '全部', value: '全部' },
     { label: '华语', value: '华语' },
     { label: '欧美', value: '欧美' },
+    { label: '大陆', value: '大陆' },
+    { label: '香港', value: '香港' },
+    { label: '台湾', value: '台湾' },
+    { label: '美国', value: '美国' },
+    { label: '英国', value: '英国' },
+    { label: '法国', value: '法国' },
+    { label: '德国', value: '德国' },
+    { label: '意大利', value: '意大利' },
+    { label: '西班牙', value: '西班牙' },
+    { label: '俄罗斯', value: '俄罗斯' },
+    { label: '加拿大', value: '加拿大' },
+    { label: '澳大利亚', value: '澳大利亚' },
     { label: '韩国', value: '韩国' },
     { label: '日本', value: '日本' },
+    { label: '泰国', value: '泰国' },
+    { label: '印度', value: '印度' },
   ];
 
   // 电视剧选择器选项
