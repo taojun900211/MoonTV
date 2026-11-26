@@ -184,7 +184,7 @@ export async function GET(request: Request) {
   try {
     let list = await readCache(cacheKey);
 
-    if (!list) {
+    if (!list || list.length === 0) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 22000);
 
@@ -221,7 +221,11 @@ export async function GET(request: Request) {
           year: /^\d{4}$/.test(year) ? year : '',
         }));
 
-      await writeCache(cacheKey, list);
+      // 空结果不写缓存：豆瓣偶发限流/超时会返回空数组，
+      // 缓存下来会让整个组合 30 分钟内一直空白
+      if (list.length > 0) {
+        await writeCache(cacheKey, list);
+      }
     }
 
     const response: DoubanResult = {
