@@ -53,10 +53,13 @@ function DoubanPageClient() {
   const [genreSelection, setGenreSelection] = useState<string>('全部');
   const [yearSelection, setYearSelection] = useState<string>('全部');
 
-  // 选了类型或年份时改走筛选接口（每页 20 条），否则用原来的分类接口（每页 25 条）
+  // 选了类型、年份或电影地区时改走筛选接口（每页 20 条），否则用原来的分类接口（每页 25 条）
+  // 老分类接口只认华语/欧美/韩国/日本，细分区（大陆/香港/泰国…）必须走筛选接口
   const isFilterMode =
     (type === 'movie' || type === 'tv' || type === 'show') &&
-    (genreSelection !== '全部' || yearSelection !== '全部');
+    (genreSelection !== '全部' ||
+      yearSelection !== '全部' ||
+      (type === 'movie' && secondarySelection !== '全部'));
   const pageSize = isFilterMode ? 20 : 25;
   const filterKind = (type === 'movie' || type === 'tv' || type === 'show'
     ? type
