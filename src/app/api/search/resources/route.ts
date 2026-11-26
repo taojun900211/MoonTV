@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { getAvailableApiSites, getCacheTime } from '@/lib/config';
+import { getAvailableApiSites } from '@/lib/config';
 
 export const runtime = 'edge';
 
@@ -8,13 +8,11 @@ export const runtime = 'edge';
 export async function GET() {
   try {
     const apiSites = await getAvailableApiSites();
-    const cacheTime = await getCacheTime();
 
     return NextResponse.json(apiSites, {
       headers: {
-        'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Netlify-CDN-Cache-Control': 'no-store',
       },
     });
   } catch (error) {
