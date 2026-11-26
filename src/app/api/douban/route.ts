@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 
-import { getCacheTime } from '@/lib/config';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 import { proxyPosterUrl } from '@/lib/utils';
 
@@ -110,12 +109,10 @@ export async function GET(request: Request) {
       list: list,
     };
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(response, {
       headers: {
-        'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Netlify-CDN-Cache-Control': 'no-store',
       },
     });
   } catch (error) {
@@ -185,12 +182,10 @@ function handleTop250(pageStart: number) {
         list: movies,
       };
 
-      const cacheTime = await getCacheTime();
       return NextResponse.json(apiResponse, {
         headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'Netlify-CDN-Cache-Control': 'no-store',
         },
       });
     })
