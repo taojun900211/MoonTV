@@ -375,7 +375,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
               {renderScrollChips(
                 movieGenreOptions,
                 genreSelection || '全部',
-                onGenreChange || (() => {})
+                onGenreChange || (() => undefined)
               )}
             </div>
           </div>
@@ -389,7 +389,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
               {renderScrollChips(
                 movieYearOptions,
                 yearSelection || '全部',
-                onYearChange || (() => {})
+                onYearChange || (() => undefined)
               )}
             </div>
           </div>
