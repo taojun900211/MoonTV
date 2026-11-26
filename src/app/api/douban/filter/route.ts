@@ -56,6 +56,79 @@ const REGION_MAP: Record<string, string> = {
   国外: '',
 };
 
+// ---------- 地区：优先走标签接口 ----------
+// 实测（2026-11，Cloudflare Pages 出口）new_search_subjects 的 countries
+// 只认「中国大陆 / 中国台湾 / 美国 / 韩国 / 日本 / 泰国」，
+// 传「中国香港 / 英国 / 法国 / 德国」会被静默忽略，直接 fallback 成全部热门，
+// 于是页面上就出现「香港」里全是大陆片这种错位。
+//
+// 另一条老接口 /j/search_subjects 的 tag 参数对所有中文地区名都真过滤，
+// 香港、台湾、美国、英国、法国、德国、意大利、西班牙、俄罗斯、
+// 加拿大、澳大利亚、印度、韩国、日本、泰国、欧美、国内 都实测有效。
+// 所以「地区」不在全部、且没叠加类型/年份时，改走 tag 接口。
+const TAG_REGION: Record<string, Record<string, string>> = {
+  movie: {
+    华语: '华语',
+    大陆: '国内',
+    国内: '国内',
+    欧美: '欧美',
+    国外: '欧美',
+    香港: '香港',
+    台湾: '台湾',
+    美国: '美国',
+    英国: '英国',
+    法国: '法国',
+    德国: '德国',
+    意大利: '意大利',
+    西班牙: '西班牙',
+    俄罗斯: '俄罗斯',
+    加拿大: '加拿大',
+    澳大利亚: '澳大利亚',
+    韩国: '韩国',
+    日本: '日本',
+    泰国: '泰国',
+    印度: '印度',
+  },
+  // 剧集只有部分地区有原生标签，台剧 / 泰剧 实测返回空，
+  // 这两个地区留空 → 回落到 countries 的 new_search_subjects
+  tv: {
+    华语: '国产剧',
+    大陆: '国产剧',
+    国内: '国产剧',
+    香港: '港剧',
+    美国: '美剧',
+    日本: '日剧',
+    韩国: '韩剧',
+    台湾: '',
+    泰国: '',
+    英国: '英剧',
+    法国: '',
+    德国: '',
+    意大利: '',
+    西班牙: '',
+    俄罗斯: '',
+    加拿大: '',
+    澳大利亚: '',
+    印度: '',
+  },
+  // 综艺走 type=tv + tag=综艺
+  show: {
+    全部: '综艺',
+    华语: '综艺',
+    大陆: '综艺',
+    国内: '综艺',
+  },
+};
+
+interface SearchSubjectsResponse {
+  subjects?: Array<{
+    id: string;
+    title: string;
+    rate?: string;
+    cover?: string;
+  }>;
+}
+
 // 年份：页面上的选项 → 豆瓣 year_range 取值
 function toYearRange(year: string): string {
   if (!year || year === '全部') return '';
@@ -138,6 +211,60 @@ async function writeCache(key: string, list: DoubanItem[]): Promise<void> {
   }
 }
 
+const DOUBAN_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+  Referer: 'https://movie.douban.com/',
+  Accept: 'application/json, text/plain, */*',
+};
+
+async function fetchJson(url: string): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 22000);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: DOUBAN_HEADERS,
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`HTTP error! Status: ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 标签接口：/j/search_subjects，tag 为中文地区名
+async function fetchTagFeed(
+  kind: string,
+  tag: string,
+  sort: string,
+  start: number
+): Promise<DoubanItem[]> {
+  const params = new URLSearchParams();
+  // 综艺在豆瓣挂在 tv 下，tag 用「综艺」
+  params.set('type', kind === 'show' ? 'tv' : kind);
+  params.set('tag', tag);
+  // 这个接口只有 recommend / time 两种排序
+  params.set('sort', sort === 'T' ? 'time' : 'recommend');
+  params.set('page_limit', '20');
+  params.set('page_start', String(start));
+
+  const payload = (await fetchJson(
+    `https://movie.douban.com/j/search_subjects?${params.toString()}`
+  )) as SearchSubjectsResponse;
+
+  return (payload.subjects || [])
+    .filter((item) => item && item.id && item.title)
+    .map((item) => ({
+      id: String(item.id),
+      title: item.title,
+      poster: proxyPosterUrl(item.cover || ''),
+      rate: item.rate && item.rate !== '0' ? String(item.rate) : '',
+      year: '',
+    }));
+}
+
 function clean(v: string | null): string {
   if (!v) return '';
   return v.replace(/[\r\n\t]/g, '').trim().slice(0, 24);
@@ -167,6 +294,10 @@ export async function GET(request: Request) {
     );
   }
 
+  // 地区有原生标签、且没叠加类型/年份时，走标签接口（真过滤，不会 fallback）
+  const tagRegion = (TAG_REGION[kind] || {})[region] || '';
+  const useTagFeed = !!tagRegion && genre === '全部' && year === '全部';
+
   const params = new URLSearchParams();
   params.set('sort', toSort(category));
   params.set('range', '0,10');
@@ -179,47 +310,30 @@ export async function GET(request: Request) {
   if (yearRange) params.set('year_range', yearRange);
 
   const target = `https://movie.douban.com/j/new_search_subjects?${params.toString()}`;
-  const cacheKey = `${kind}|${category}|${region}|${genre}|${year}|${start}`;
+  const cacheKey = useTagFeed
+    ? `${kind}|tag|${tagRegion}|${category}|${start}`
+    : `${kind}|${category}|${region}|${genre}|${year}|${start}`;
 
   try {
     let list = await readCache(cacheKey);
 
     if (!list || list.length === 0) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 22000);
+      if (useTagFeed) {
+        list = await fetchTagFeed(kind, tagRegion, toSort(category), start);
+      } else {
+        const payload = (await fetchJson(target)) as NewSearchResponse;
 
-      let payload: NewSearchResponse;
-      try {
-        const res = await fetch(target, {
-          signal: controller.signal,
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-            Referer: 'https://movie.douban.com/',
-            Accept: 'application/json, text/plain, */*',
-          },
-          cache: 'no-store',
-        });
-        clearTimeout(timer);
-        if (!res.ok) {
-          throw new Error(`HTTP error! Status: ${res.status}`);
-        }
-        payload = await res.json();
-      } catch (e) {
-        clearTimeout(timer);
-        throw e;
+        list = (payload.data || [])
+          .filter((item) => item && item.id && item.title)
+          .map((item) => ({
+            id: String(item.id),
+            title: item.title,
+            poster: proxyPosterUrl(item.cover || ''),
+            rate: item.rate && item.rate !== '0' ? String(item.rate) : '',
+            // 这个接口不返回年份，选了具体年份时可以直接用，否则留空
+            year: /^\d{4}$/.test(year) ? year : '',
+          }));
       }
-
-      list = (payload.data || [])
-        .filter((item) => item && item.id && item.title)
-        .map((item) => ({
-          id: String(item.id),
-          title: item.title,
-          poster: proxyPosterUrl(item.cover || ''),
-          rate: item.rate && item.rate !== '0' ? String(item.rate) : '',
-          // 这个接口不返回年份，选了具体年份时可以直接用，否则留空
-          year: /^\d{4}$/.test(year) ? year : '',
-        }));
 
       // 空结果不写缓存：豆瓣偶发限流/超时会返回空数组，
       // 缓存下来会让整个组合 30 分钟内一直空白
