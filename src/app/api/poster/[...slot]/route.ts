@@ -16,6 +16,29 @@ export const runtime = 'edge';
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 const IMG_EXT_RE = /\.(jpg|jpeg|png|webp|gif|avif|bmp)$/i;
 
+// 1x1 透明 GIF。上游超时/挂掉/返回非图片时用它兜底：
+// 客户端拿到的是一张合法图片，只会看到空白位，而不是把
+// “服务器内部错误 / Internal Server Error” 这样的文本渲染出来。
+const PLACEHOLDER_GIF =
+  'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+function placeholder() {
+  return new Response(
+    Uint8Array.from(atob(PLACEHOLDER_GIF), (c) => c.charCodeAt(0)),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/gif',
+        'Content-Length': '43',
+        'X-Content-Type-Options': 'nosniff',
+        // 不能固化失败结果，下次访问还要重新尝试拿真图
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Netlify-CDN-Cache-Control': 'no-store',
+      },
+    }
+  );
+}
+
 export async function GET(
   _request: Request,
   ctx: { params: { slot: string[] } }
@@ -66,21 +89,18 @@ export async function GET(
     clearTimeout(timer);
 
     if (!upstream.ok) {
-      return NextResponse.json(
-        { error: upstream.statusText || 'Upstream error' },
-        { status: upstream.status === 404 ? 404 : 502 }
-      );
+      return placeholder();
     }
 
     const contentType = upstream.headers.get('content-type') || '';
     if (contentType && !contentType.startsWith('image/')) {
-      return NextResponse.json({ error: 'Not an image' }, { status: 502 });
+      return placeholder();
     }
 
     // 完整读成 Buffer 再返回，避免把上游流直接透传给边缘节点
     const buffer = await upstream.arrayBuffer();
     if (!buffer || buffer.byteLength === 0) {
-      return NextResponse.json({ error: 'Empty image body' }, { status: 502 });
+      return placeholder();
     }
 
     const headers = new Headers();
@@ -93,6 +113,6 @@ export async function GET(
     return new Response(buffer, { status: 200, headers });
   } catch {
     clearTimeout(timer);
-    return NextResponse.json({ error: 'Error fetching image' }, { status: 502 });
+    return placeholder();
   }
 }
