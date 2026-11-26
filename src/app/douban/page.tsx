@@ -55,9 +55,12 @@ function DoubanPageClient() {
 
   // 选了类型或年份时改走筛选接口（每页 20 条），否则用原来的分类接口（每页 25 条）
   const isFilterMode =
-    type === 'movie' &&
+    (type === 'movie' || type === 'tv' || type === 'show') &&
     (genreSelection !== '全部' || yearSelection !== '全部');
   const pageSize = isFilterMode ? 20 : 25;
+  const filterKind = (type === 'movie' || type === 'tv' || type === 'show'
+    ? type
+    : 'movie') as 'movie' | 'tv' | 'show';
 
   // 获取自定义分类数据
   useEffect(() => {
@@ -85,6 +88,10 @@ function DoubanPageClient() {
 
   // 当type变化时重置选择器状态
   useEffect(() => {
+    // 换了大类，类型/年份筛选回到「全部」，避免电影的动作片条件带到剧集
+    setGenreSelection('全部');
+    setYearSelection('全部');
+
     if (type === 'custom' && customCategories.length > 0) {
       // 自定义分类模式：优先选择 movie，如果没有 movie 则选择 tv
       const types = Array.from(
@@ -170,9 +177,9 @@ function DoubanPageClient() {
 
       if (isFilterMode) {
         data = await getDoubanFilter({
-          kind: 'movie',
+          kind: filterKind,
           category: primarySelection,
-          region: secondarySelection,
+          region: type === 'movie' ? secondarySelection : '全部',
           genre: genreSelection,
           year: yearSelection,
           pageStart: 0,
@@ -216,6 +223,7 @@ function DoubanPageClient() {
     yearSelection,
     isFilterMode,
     pageSize,
+    filterKind,
     getRequestParams,
     customCategories,
   ]);
@@ -267,9 +275,9 @@ function DoubanPageClient() {
           let data: DoubanResult;
           if (isFilterMode) {
             data = await getDoubanFilter({
-              kind: 'movie',
+              kind: filterKind,
               category: primarySelection,
-              region: secondarySelection,
+              region: type === 'movie' ? secondarySelection : '全部',
               genre: genreSelection,
               year: yearSelection,
               pageStart: currentPage * pageSize,
@@ -322,6 +330,7 @@ function DoubanPageClient() {
     yearSelection,
     isFilterMode,
     pageSize,
+    filterKind,
     customCategories,
   ]);
 
