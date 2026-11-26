@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 
-import { getCacheTime } from '@/lib/config';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 import { proxyPosterUrl } from '@/lib/utils';
 
@@ -57,6 +56,14 @@ async function fetchDoubanData(
 
 export const runtime = 'edge';
 
+// 模块级短时缓存：Netlify 边缘缓存只能按 path 建键，而本接口的结果依赖
+// query（kind/category/type/start），共享缓存会让不同分类拿到同一份数据。
+// 因此这里禁止边缘缓存，改用进程内 60 秒缓存，减少对豆瓣的请求。
+type MemoEntry = { at: number; list: DoubanItem[] };
+const memo = new Map<string, MemoEntry>();
+const MEMO_TTL_MS = 60 * 1000;
+const MEMO_MAX = 200;
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
 
@@ -99,17 +106,27 @@ export async function GET(request: Request) {
   const target = `https://m.douban.com/rexxar/api/v2/subject/recent_hot/${kind}?start=${pageStart}&limit=${pageLimit}&category=${category}&type=${type}`;
 
   try {
-    // 调用豆瓣 API
-    const doubanData = await fetchDoubanData(target);
+    const hit = memo.get(target);
+    let list: DoubanItem[];
 
-    // 转换数据格式
-    const list: DoubanItem[] = doubanData.items.map((item) => ({
-      id: item.id,
-      title: item.title,
-      poster: proxyPosterUrl(item.pic?.normal || item.pic?.large || ''),
-      rate: item.rating?.value ? item.rating.value.toFixed(1) : '',
-      year: item.card_subtitle?.match(/(\d{4})/)?.[1] || '',
-    }));
+    if (hit && Date.now() - hit.at < MEMO_TTL_MS) {
+      list = hit.list;
+    } else {
+      // 调用豆瓣 API
+      const doubanData = await fetchDoubanData(target);
+
+      // 转换数据格式
+      list = doubanData.items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        poster: proxyPosterUrl(item.pic?.normal || item.pic?.large || ''),
+        rate: item.rating?.value ? item.rating.value.toFixed(1) : '',
+        year: item.card_subtitle?.match(/(\d{4})/)?.[1] || '',
+      }));
+
+      if (memo.size >= MEMO_MAX) memo.clear();
+      memo.set(target, { at: Date.now(), list });
+    }
 
     const response: DoubanResult = {
       code: 200,
@@ -117,12 +134,13 @@ export async function GET(request: Request) {
       list: list,
     };
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(response, {
       headers: {
-        'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+        // 结果依赖 query 参数，而边缘缓存只按 path 建键，必须禁止缓存，
+        // 否则不同分类会返回同一份列表
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'CDN-Cache-Control': 'no-store',
+        'Netlify-CDN-Cache-Control': 'no-store',
       },
     });
   } catch (error) {
