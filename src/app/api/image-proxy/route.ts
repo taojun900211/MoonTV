@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
-// OrionTV 兼容接口
+// 图片代理：解决豆瓣海报防盗链。
+// 注意：必须把上游图片完整读成 Buffer 再返回，并关闭 CDN 缓存。
+// 之前直接回传 ReadableStream + s-maxage 半年，导致边缘缓存把不同 URL 的
+// 响应串在一起（多部电影显示成同一张封面），且错误会被缓存半年。
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const imageUrl = searchParams.get('url');
@@ -11,51 +14,55 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Missing image URL' }, { status: 400 });
   }
 
+  let target: URL;
   try {
-    const imageResponse = await fetch(imageUrl, {
+    target = new URL(imageUrl);
+  } catch {
+    return NextResponse.json({ error: 'Invalid image URL' }, { status: 400 });
+  }
+
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return NextResponse.json({ error: 'Invalid image URL' }, { status: 400 });
+  }
+
+  try {
+    const imageResponse = await fetch(target.toString(), {
       headers: {
         Referer: 'https://movie.douban.com/',
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
       },
+      cache: 'no-store',
     });
 
     if (!imageResponse.ok) {
       return NextResponse.json(
-        { error: imageResponse.statusText },
+        { error: imageResponse.statusText || 'Upstream error' },
         { status: imageResponse.status }
       );
     }
 
-    const contentType = imageResponse.headers.get('content-type');
+    const contentType = imageResponse.headers.get('content-type') || 'image/jpeg';
+    // 完整读取，避免流在边缘节点被复用后串内容
+    const buffer = await imageResponse.arrayBuffer();
 
-    if (!imageResponse.body) {
-      return NextResponse.json(
-        { error: 'Image response has no body' },
-        { status: 500 }
-      );
+    if (!buffer || buffer.byteLength === 0) {
+      return NextResponse.json({ error: 'Empty image body' }, { status: 502 });
     }
 
-    // 创建响应头
     const headers = new Headers();
-    if (contentType) {
-      headers.set('Content-Type', contentType);
-    }
+    headers.set('Content-Type', contentType);
+    headers.set('Content-Length', String(buffer.byteLength));
+    headers.set('X-Content-Type-Options', 'nosniff');
+    // 只让浏览器缓存，绝不设置 s-maxage / CDN-Cache-Control，避免边缘缓存串图
+    headers.set('Cache-Control', 'public, max-age=86400');
 
-    // 设置缓存头（可选）
-    headers.set('Cache-Control', 'public, max-age=15720000, s-maxage=15720000'); // 缓存半年
-    headers.set('CDN-Cache-Control', 'public, s-maxage=15720000');
-    headers.set('Vercel-CDN-Cache-Control', 'public, s-maxage=15720000');
-
-    // 直接返回图片流
-    return new Response(imageResponse.body, {
+    return new Response(buffer, {
       status: 200,
       headers,
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: 'Error fetching image' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Error fetching image' }, { status: 502 });
   }
 }
