@@ -34,6 +34,17 @@ export function getImageProxyUrl(): string | null {
 export function processImageUrl(originalUrl: string): string {
   if (!originalUrl) return originalUrl;
 
+  // 已经是站内代理地址或相对路径时不再二次套代理：
+  // 双层代理会让同一个封面走两层边缘缓存，容易出现串图和加载失败
+  if (originalUrl.startsWith('/')) return originalUrl;
+  if (originalUrl.includes('/api/image-proxy')) return originalUrl;
+  try {
+    const u = new URL(originalUrl);
+    if (u.hostname.includes('netlify.app')) return originalUrl;
+  } catch {
+    // 非法 URL，继续走下面的代理逻辑
+  }
+
   const proxyUrl = getImageProxyUrl();
   if (!proxyUrl) return originalUrl;
 
@@ -267,5 +278,8 @@ export function proxyPosterUrl(originalUrl: string): string {
     return originalUrl;
   }
 
-  return `${proxyUrl}${encodeURIComponent(originalUrl)}`;
+  // pv=2：旧图片代理存在边缘缓存串图问题（多部电影显示同一张封面），
+  // 用版本参数强制换掉已被污染的缓存键
+  const sep = proxyUrl.includes('?') ? '&' : '?';
+  return `${proxyUrl}${encodeURIComponent(originalUrl)}${sep}pv=2`;
 }
