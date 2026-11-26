@@ -15,6 +15,11 @@ interface DoubanSelectorProps {
   secondarySelection?: string;
   onPrimaryChange: (value: string) => void;
   onSecondaryChange: (value: string) => void;
+  // 电影专用：类型 / 年份 两个附加筛选
+  genreSelection?: string;
+  yearSelection?: string;
+  onGenreChange?: (value: string) => void;
+  onYearChange?: (value: string) => void;
 }
 
 const DoubanSelector: React.FC<DoubanSelectorProps> = ({
@@ -23,6 +28,10 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
   secondarySelection,
   onPrimaryChange,
   onSecondaryChange,
+  genreSelection = '全部',
+  yearSelection = '全部',
+  onGenreChange,
+  onYearChange,
 }) => {
   // 为不同的选择器创建独立的refs和状态
   const primaryContainerRef = useRef<HTMLDivElement>(null);
@@ -73,6 +82,75 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
     { label: '国内', value: 'show_domestic' },
     { label: '国外', value: 'show_foreign' },
   ];
+
+  // 电影类型（豆瓣 genres）
+  const movieGenreOptions: SelectorOption[] = [
+    { label: '全部', value: '全部' },
+    { label: '剧情', value: '剧情' },
+    { label: '喜剧', value: '喜剧' },
+    { label: '动作', value: '动作' },
+    { label: '爱情', value: '爱情' },
+    { label: '科幻', value: '科幻' },
+    { label: '动画', value: '动画' },
+    { label: '悬疑', value: '悬疑' },
+    { label: '惊悚', value: '惊悚' },
+    { label: '恐怖', value: '恐怖' },
+    { label: '犯罪', value: '犯罪' },
+    { label: '纪录片', value: '纪录片' },
+    { label: '奇幻', value: '奇幻' },
+    { label: '冒险', value: '冒险' },
+    { label: '武侠', value: '武侠' },
+    { label: '历史', value: '历史' },
+    { label: '战争', value: '战争' },
+    { label: '传记', value: '传记' },
+    { label: '音乐', value: '音乐' },
+    { label: '家庭', value: '家庭' },
+    { label: '儿童', value: '儿童' },
+    { label: '其他', value: '其他' },
+  ];
+
+  // 年份（豆瓣 year_range）
+  const movieYearOptions: SelectorOption[] = [
+    { label: '全部', value: '全部' },
+    { label: '2026', value: '2026' },
+    { label: '2025', value: '2025' },
+    { label: '2024', value: '2024' },
+    { label: '2023', value: '2023' },
+    { label: '2022', value: '2022' },
+    { label: '2021', value: '2021' },
+    { label: '2020', value: '2020' },
+    { label: '2020年代', value: '2020年代' },
+    { label: '2010年代', value: '2010年代' },
+    { label: '2000年代', value: '2000年代' },
+    { label: '90年代', value: '90年代' },
+    { label: '更早', value: '更早' },
+  ];
+
+  // 选项较多的一行：胶囊式横滑，选中项用白底高亮（不用滑动指示器，便于横向滚动）
+  const renderScrollChips = (
+    options: SelectorOption[],
+    activeValue: string,
+    onChange: (value: string) => void
+  ) => (
+    <div className='inline-flex bg-gray-200/60 rounded-full p-0.5 sm:p-1 dark:bg-gray-700/60 backdrop-blur-sm'>
+      {options.map((option) => {
+        const isActive = activeValue === option.value;
+        return (
+          <button
+            key={option.value}
+            onClick={() => onChange(option.value)}
+            className={`px-2 py-1 sm:px-3 sm:py-1.5 text-xs sm:text-sm font-medium rounded-full whitespace-nowrap transition-all duration-200 ${
+              isActive
+                ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-500 dark:text-gray-100 cursor-default'
+                : 'text-gray-700 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 cursor-pointer'
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   // 更新指示器位置的通用函数
   const updateIndicatorPosition = (
@@ -284,6 +362,34 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
                 secondarySelection || movieSecondaryOptions[0].value,
                 onSecondaryChange,
                 false
+              )}
+            </div>
+          </div>
+
+          {/* 类型（豆瓣 genres） */}
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              类型
+            </span>
+            <div className='overflow-x-auto max-w-full'>
+              {renderScrollChips(
+                movieGenreOptions,
+                genreSelection || '全部',
+                onGenreChange || (() => {})
+              )}
+            </div>
+          </div>
+
+          {/* 年份（豆瓣 year_range） */}
+          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+              年份
+            </span>
+            <div className='overflow-x-auto max-w-full'>
+              {renderScrollChips(
+                movieYearOptions,
+                yearSelection || '全部',
+                onYearChange || (() => {})
               )}
             </div>
           </div>
