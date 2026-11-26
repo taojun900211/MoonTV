@@ -34,15 +34,23 @@ export function getImageProxyUrl(): string | null {
 export function processImageUrl(originalUrl: string): string {
   if (!originalUrl) return originalUrl;
 
-  // 已经是站内代理地址或相对路径时不再二次套代理：
-  // 双层代理会让同一个封面走两层边缘缓存，容易出现串图和加载失败
+  // 已经是站内路径或本站代理地址时不再套代理
   if (originalUrl.startsWith('/')) return originalUrl;
   if (originalUrl.includes('/api/image-proxy')) return originalUrl;
+  if (originalUrl.includes('/api/poster/')) return originalUrl;
+
+  let u: URL;
   try {
-    const u = new URL(originalUrl);
-    if (u.hostname.includes('netlify.app')) return originalUrl;
+    u = new URL(originalUrl);
   } catch {
-    // 非法 URL，继续走下面的代理逻辑
+    return originalUrl;
+  }
+  if (u.hostname.includes('netlify.app')) return originalUrl;
+
+  // 图片统一走按路径区分的代理，便于边缘缓存且不会串图
+  const p = u.pathname.replace(/^\/+/, '');
+  if (/\.(jpg|jpeg|png|webp|gif|avif|bmp)$/i.test(p)) {
+    return `/api/poster/${u.hostname}/${p}`;
   }
 
   const proxyUrl = getImageProxyUrl();
@@ -287,15 +295,15 @@ export function proxyPosterUrl(originalUrl: string): string {
     return originalUrl;
   }
 
-  // 豆瓣图片：改用按路径区分的代理 /api/poster/<host>/<path>。
+  // 所有图片统一走按路径区分的代理 /api/poster/<host>/<path>。
   // Netlify 的边缘缓存只按 path 建键，?url= 形式会让不同封面命中同一条缓存，
-  // 表现为很多电影显示同一张封面。
-  if (/(^|\.)doubanio\.com$/i.test(u.hostname) && /\.(jpg|jpeg|png|webp)$/i.test(u.pathname)) {
-    const p = u.pathname.replace(/^\/+/, '');
+  // 表现为很多影片显示同一张封面，且每次都回源导致首屏很慢。
+  const p = u.pathname.replace(/^\/+/, '');
+  const protoOk = u.protocol === 'http:' || u.protocol === 'https:';
+  const isImage = /\.(jpg|jpeg|png|webp|gif|avif|bmp)$/i.test(p);
+  if (protoOk && isImage) {
     return `${origin}/api/poster/${u.hostname}/${p}`;
   }
 
-  // 其他图片仍走 query 代理
-  const sep = proxyUrl.includes('?') ? '&' : '?';
-  return `${proxyUrl}${encodeURIComponent(originalUrl)}${sep}pv=2`;
+  return originalUrl;
 }
