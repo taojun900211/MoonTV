@@ -6,7 +6,11 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { getDoubanCategories, getDoubanList } from '@/lib/douban.client';
+import {
+  getDoubanCategories,
+  getDoubanFilter,
+  getDoubanList,
+} from '@/lib/douban.client';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
 import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
@@ -44,6 +48,16 @@ function DoubanPageClient() {
     if (type === 'show') return 'show';
     return '全部';
   });
+
+  // 电影专用的「类型」「年份」筛选
+  const [genreSelection, setGenreSelection] = useState<string>('全部');
+  const [yearSelection, setYearSelection] = useState<string>('全部');
+
+  // 选了类型或年份时改走筛选接口（每页 20 条），否则用原来的分类接口（每页 25 条）
+  const isFilterMode =
+    type === 'movie' &&
+    (genreSelection !== '全部' || yearSelection !== '全部');
+  const pageSize = isFilterMode ? 20 : 25;
 
   // 获取自定义分类数据
   useEffect(() => {
@@ -154,7 +168,16 @@ function DoubanPageClient() {
       setLoading(true);
       let data: DoubanResult;
 
-      if (type === 'custom') {
+      if (isFilterMode) {
+        data = await getDoubanFilter({
+          kind: 'movie',
+          category: primarySelection,
+          region: secondarySelection,
+          genre: genreSelection,
+          year: yearSelection,
+          pageStart: 0,
+        });
+      } else if (type === 'custom') {
         // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
         const selectedCategory = customCategories.find(
           (cat) =>
@@ -177,7 +200,7 @@ function DoubanPageClient() {
 
       if (data.code === 200) {
         setDoubanData(data.list);
-        setHasMore(data.list.length === 25);
+        setHasMore(data.list.length === pageSize);
         setLoading(false);
       } else {
         throw new Error(data.message || '获取数据失败');
@@ -189,6 +212,10 @@ function DoubanPageClient() {
     type,
     primarySelection,
     secondarySelection,
+    genreSelection,
+    yearSelection,
+    isFilterMode,
+    pageSize,
     getRequestParams,
     customCategories,
   ]);
@@ -238,7 +265,16 @@ function DoubanPageClient() {
           setIsLoadingMore(true);
 
           let data: DoubanResult;
-          if (type === 'custom') {
+          if (isFilterMode) {
+            data = await getDoubanFilter({
+              kind: 'movie',
+              category: primarySelection,
+              region: secondarySelection,
+              genre: genreSelection,
+              year: yearSelection,
+              pageStart: currentPage * pageSize,
+            });
+          } else if (type === 'custom') {
             // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
             const selectedCategory = customCategories.find(
               (cat) =>
@@ -258,13 +294,13 @@ function DoubanPageClient() {
             }
           } else {
             data = await getDoubanCategories(
-              getRequestParams(currentPage * 25)
+              getRequestParams(currentPage * pageSize)
             );
           }
 
           if (data.code === 200) {
             setDoubanData((prev) => [...prev, ...data.list]);
-            setHasMore(data.list.length === 25);
+            setHasMore(data.list.length === pageSize);
           } else {
             throw new Error(data.message || '获取数据失败');
           }
@@ -282,6 +318,10 @@ function DoubanPageClient() {
     type,
     primarySelection,
     secondarySelection,
+    genreSelection,
+    yearSelection,
+    isFilterMode,
+    pageSize,
     customCategories,
   ]);
 
@@ -354,6 +394,28 @@ function DoubanPageClient() {
     [secondarySelection]
   );
 
+  const handleGenreChange = useCallback(
+    (value: string) => {
+      if (value !== genreSelection) {
+        setLoading(true);
+        setCurrentPage(0);
+        setGenreSelection(value);
+      }
+    },
+    [genreSelection]
+  );
+
+  const handleYearChange = useCallback(
+    (value: string) => {
+      if (value !== yearSelection) {
+        setLoading(true);
+        setCurrentPage(0);
+        setYearSelection(value);
+      }
+    },
+    [yearSelection]
+  );
+
   const getPageTitle = () => {
     // 根据 type 生成标题
     return type === 'movie'
@@ -398,6 +460,10 @@ function DoubanPageClient() {
                 secondarySelection={secondarySelection}
                 onPrimaryChange={handlePrimaryChange}
                 onSecondaryChange={handleSecondaryChange}
+                genreSelection={genreSelection}
+                yearSelection={yearSelection}
+                onGenreChange={handleGenreChange}
+                onYearChange={handleYearChange}
               />
             </div>
           ) : (
