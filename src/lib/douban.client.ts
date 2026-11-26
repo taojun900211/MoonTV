@@ -164,7 +164,7 @@ export async function getDoubanCategories(
 }
 
 interface DoubanFilterParams {
-  kind: 'tv' | 'movie';
+  kind: 'tv' | 'movie' | 'show';
   category?: string;
   region?: string;
   genre?: string;
