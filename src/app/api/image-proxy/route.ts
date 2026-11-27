@@ -52,7 +52,7 @@ export async function GET(request: Request) {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), 12000);
 
   try {
     const imageResponse = await fetch(target.toString(), {
