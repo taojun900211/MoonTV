@@ -30,6 +30,8 @@ function DoubanPageClient() {
   const observerRef = useRef<IntersectionObserver | null>(null);
   const loadingRef = useRef<HTMLDivElement>(null);
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // 请求序号：快速切换筛选时，丢弃过期响应，避免旧结果覆盖新结果
+  const requestSeqRef = useRef(0);
 
   const type = searchParams.get('type') || 'movie';
 
@@ -174,6 +176,7 @@ function DoubanPageClient() {
 
   // 防抖的数据加载函数
   const loadInitialData = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     try {
       setLoading(true);
       let data: DoubanResult;
@@ -208,15 +211,22 @@ function DoubanPageClient() {
         data = await getDoubanCategories(getRequestParams(0));
       }
 
+      // 过期响应直接丢弃
+      if (seq !== requestSeqRef.current) return;
+
       if (data.code === 200) {
         setDoubanData(data.list);
         setHasMore(data.list.length === pageSize);
-        setLoading(false);
       } else {
         throw new Error(data.message || '获取数据失败');
       }
     } catch (err) {
       console.error(err);
+    } finally {
+      // 失败也要退出 loading，否则页面会一直是加载态
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     type,
