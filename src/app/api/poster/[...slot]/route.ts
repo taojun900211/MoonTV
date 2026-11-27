@@ -72,21 +72,57 @@ export async function GET(
     .join('/');
   const target = `https://${host}/${encodedPath}`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  // Cloudflare 边缘缓存：Pages Functions 默认不做 CDN 缓存，
+  // 每次请求都要跨境回源豆瓣（TV 端一屏 6~8 张并发），超时就拿到占位图 → 海报空白。
+  // 这里显式用 Cache API 记住每一张图，同一条路径只回源一次。
+  const reqUrl = new URL(_request.url);
+  const cacheKey = new Request(`${reqUrl.origin}${reqUrl.pathname}`, {
+    method: 'GET',
+  });
+  const edgeCache = (globalThis as any).caches?.default as
+    | {
+        match: (req: Request) => Promise<Response | undefined>;
+        put: (req: Request, res: Response) => Promise<void>;
+      }
+    | undefined;
+
+  if (edgeCache) {
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) return hit;
+    } catch {
+      // 缓存不可用时继续回源
+    }
+  }
+
+  const fetchUpstream = async () => {
+    const controller = new AbortController();
+    // 12s：豆瓣图片在跨境链路上偶尔 8s 以上，放宽一点避免整屏海报被打成占位图
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(target, {
+        headers: {
+          Referer: 'https://movie.douban.com/',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      return res;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   try {
-    const upstream = await fetch(target, {
-      headers: {
-        Referer: 'https://movie.douban.com/',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-      },
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+    let upstream = await fetchUpstream();
+
+    // 上游偶发 5xx/超时，补一次再判定失败
+    if (!upstream.ok) {
+      upstream = await fetchUpstream();
+    }
 
     if (!upstream.ok) {
       return placeholder();
@@ -110,9 +146,43 @@ export async function GET(
     // 路径唯一，可以放心长缓存
     headers.set('Cache-Control', 'public, max-age=31536000, immutable');
 
-    return new Response(buffer, { status: 200, headers });
+    const response = new Response(buffer, { status: 200, headers });
+
+    if (edgeCache) {
+      try {
+        await edgeCache.put(cacheKey, response.clone());
+      } catch {
+        // 缓存写入失败不影响本次响应
+      }
+    }
+
+    return response;
   } catch {
-    clearTimeout(timer);
+    // 首次失败：再试一次，仍失败才回占位图
+    try {
+      const upstream = await fetchUpstream();
+      if (upstream.ok) {
+        const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+        const buffer = await upstream.arrayBuffer();
+        if (contentType.startsWith('image/') && buffer.byteLength > 0) {
+          const response = new Response(buffer, {
+            status: 200,
+            headers: {
+              'Content-Type': contentType,
+              'Content-Length': String(buffer.byteLength),
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'public, max-age=31536000, immutable',
+            },
+          });
+          if (edgeCache) {
+            try {
+              await edgeCache.put(cacheKey, response.clone());
+            } catch {}
+          }
+          return response;
+        }
+      }
+    } catch {}
     return placeholder();
   }
 }
