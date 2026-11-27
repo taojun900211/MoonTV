@@ -152,11 +152,11 @@ function toSort(category: string): string {
 // 内存缓存（同一个 edge 实例内有效）
 type MemoEntry = { at: number; list: DoubanItem[] };
 const memo = new Map<string, MemoEntry>();
-const MEMO_TTL_MS = 60 * 1000;
-const MEMO_MAX = 200;
+const MEMO_TTL_MS = 3 * 60 * 1000;
+const MEMO_MAX = 300;
 
 // Upstash 持久缓存（跨实例、跨冷启动）
-const REDIS_TTL_SECONDS = 30 * 60;
+const REDIS_TTL_SECONDS = 2 * 60 * 60;
 const REDIS_KEY_PREFIX = 'douban:filter:';
 
 let redisClient: Redis | null | undefined;
@@ -218,9 +218,9 @@ const DOUBAN_HEADERS = {
   Accept: 'application/json, text/plain, */*',
 };
 
-async function fetchJson(url: string): Promise<unknown> {
+async function fetchJsonOnce(url: string, timeoutMs: number): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 22000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
@@ -231,6 +231,18 @@ async function fetchJson(url: string): Promise<unknown> {
     return await res.json();
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// 豆瓣对这个出口偶发超时/限流，单次失败就重试一次，
+// 避免前端直接弹「获取豆瓣筛选数据失败」。
+// 单次 11s，最多两次，控制在上游超时以内。
+async function fetchJson(url: string): Promise<unknown> {
+  try {
+    return await fetchJsonOnce(url, 11000);
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return await fetchJsonOnce(url, 11000);
   }
 }
 
@@ -321,9 +333,17 @@ export async function GET(request: Request) {
       if (useTagFeed) {
         list = await fetchTagFeed(kind, tagRegion, toSort(category), start);
       } else {
-        const payload = (await fetchJson(target)) as NewSearchResponse;
+        let payload = (await fetchJson(target)) as NewSearchResponse;
+        let data = payload.data || [];
 
-        list = (payload.data || [])
+        // 豆瓣限流时会返回空数组而不是报错，这里再补一次
+        if (data.length === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          payload = (await fetchJson(target)) as NewSearchResponse;
+          data = payload.data || [];
+        }
+
+        list = data
           .filter((item) => item && item.id && item.title)
           .map((item) => ({
             id: String(item.id),
@@ -357,6 +377,15 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
+    // 兜底：进程内还留着这个组合的旧数据就先返回，
+    // 比直接弹「获取豆瓣筛选数据失败」体验好得多
+    const stale = memo.get(cacheKey);
+    if (stale && stale.list.length > 0) {
+      return NextResponse.json(
+        { code: 200, message: '获取成功（缓存兜底）', list: stale.list } as DoubanResult,
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
     return NextResponse.json(
       { error: '获取豆瓣筛选数据失败', details: (error as Error).message },
       { status: 504 }
